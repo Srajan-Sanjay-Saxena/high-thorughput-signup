@@ -31,7 +31,21 @@ func (q *Queue) worker() {
 	var batchTimerC <-chan time.Time // nil until the batch's first job
 
 	for {
+		// One select. The retry case is first for readability only:
+		// Go picks randomly among ready cases, so order is not priority.
 		select {
+		case retryBatch := <-q.ReadyRetryChannel:
+			// Flush pending new jobs before the already-formed retry batch.
+			if len(batch) > 0 {
+				q.flush(batch)
+				batch = make([]*domain.SignupJob, 0, q.BatchSize)
+
+				stopAndDrainTimer(timer)
+				batchTimerC = nil
+			}
+
+			q.flush(retryBatch.Jobs)
+
 		case job := <-q.MainJobChannel:
 			if len(batch) == 0 {
 				timer.Reset(q.BatchWait)
@@ -47,18 +61,6 @@ func (q *Queue) worker() {
 				stopAndDrainTimer(timer)
 				batchTimerC = nil
 			}
-
-		case retryBatch := <-q.ReadyRetryChannel:
-			// Flush pending new jobs before the already-formed retry batch.
-			if len(batch) > 0 {
-				q.flush(batch)
-				batch = make([]*domain.SignupJob, 0, q.BatchSize)
-
-				stopAndDrainTimer(timer)
-				batchTimerC = nil
-			}
-
-			q.flush(retryBatch.Jobs)
 
 		case <-batchTimerC:
 			q.flush(batch)
