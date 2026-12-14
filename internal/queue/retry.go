@@ -82,19 +82,11 @@ func (q *Queue) RetryScheduler(ctx context.Context) {
 			return
 
 		case batch := <-q.RetryJobChannel:
-			batch.RetryAttempt++
-
-			if batch.RetryAttempt > 5 {
-				// TODO: handle exhausted retries.
-				continue
-			}
-
-			// Exponential backoff: 1s, 2s, 4s, 8s, 16s.
-			backoff := time.Second * time.Duration(1<<(batch.RetryAttempt-1))
-
+			// RetryAttempt is NOT incremented here: processBatch does that only
+			// after a real DB failure. A breaker rejection keeps its count.
 			heap.Push(retryQueue, &RetryEntry{
 				Batch:       batch,
-				AvailableAt: time.Now().Add(backoff),
+				AvailableAt: time.Now().Add(q.retryDelay(batch.RetryAttempt)),
 			})
 
 		case <-timerC:
@@ -118,4 +110,22 @@ func (q *Queue) RetryScheduler(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// retryDelay: attempt 0 (breaker rejection) and 1 → base; then doubles, capped.
+// With base 1s, max 16s: 1s, 1s, 2s, 4s, 8s, 16s.
+func (q *Queue) retryDelay(retryAttempt uint32) time.Duration {
+	delay := q.retryBaseBackoff
+	if retryAttempt == 0 {
+		return delay
+	}
+
+	for i := uint32(1); i < retryAttempt; i++ {
+		delay *= 2
+		if delay >= q.retryMaxBackoff {
+			return q.retryMaxBackoff
+		}
+	}
+
+	return min(delay, q.retryMaxBackoff)
 }

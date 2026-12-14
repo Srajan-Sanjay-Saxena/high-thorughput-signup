@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"io/fs"
+	"time"
 
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
@@ -13,6 +14,24 @@ type Config struct {
 	Server   ServerConfig   `envPrefix:"SERVER_"`
 	Auth     AuthConfig     `envPrefix:"AUTH_"`
 	Database DatabaseConfig `envPrefix:"DB_"`
+	Queue    QueueConfig    `envPrefix:"QUEUE_"`
+}
+
+// QueueConfig: one set of values, used by every shard's queue.
+type QueueConfig struct {
+	Capacity  int           `env:"CAPACITY"   envDefault:"10000"`
+	BatchSize int           `env:"BATCH_SIZE" envDefault:"500"`
+	BatchWait time.Duration `env:"BATCH_WAIT" envDefault:"100ms"`
+
+	// Circuit breaker
+	MaxErrorsInWindow  int           `env:"BREAKER_MAX_ERRORS"      envDefault:"5"`
+	ErrorWindow        time.Duration `env:"BREAKER_ERROR_WINDOW"    envDefault:"30s"`
+	InitialBackoffTime time.Duration `env:"BREAKER_INITIAL_BACKOFF" envDefault:"2s"`
+	MaxBackoffTime     time.Duration `env:"BREAKER_MAX_BACKOFF"     envDefault:"30s"`
+
+	// Retry scheduler
+	RetryBaseBackoff time.Duration `env:"RETRY_BASE_BACKOFF" envDefault:"1s"`
+	RetryMaxBackoff  time.Duration `env:"RETRY_MAX_BACKOFF"  envDefault:"16s"`
 }
 
 type ServerConfig struct {

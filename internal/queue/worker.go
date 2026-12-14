@@ -19,14 +19,18 @@ func (q *Queue) StartWorkers(ctx context.Context) {
 	}
 }
 
+func (q *Queue) newBatch() *domain.JobsBatch {
+	return &domain.JobsBatch{Jobs: make([]*domain.SignupJob, 0, q.BatchSize)}
+}
+
 // worker collects jobs into a batch:
-//   - the first job of an empty batch starts a one-shot timer,
+//   - the first job of an empty batch starts a one-shot timer (and gets the batch an ID),
 //   - a full batch is flushed immediately,
 //   - otherwise the batch is flushed when the timer fires.
 //
 // Cancelling ctx stops it immediately (no draining yet).
 func (q *Queue) worker(ctx context.Context) {
-	batch := make([]*domain.SignupJob, 0, q.BatchSize)
+	batch := q.newBatch()
 
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
@@ -43,27 +47,29 @@ func (q *Queue) worker(ctx context.Context) {
 
 		case retryBatch := <-q.ReadyRetryChannel:
 			// Flush pending new jobs before the already-formed retry batch.
-			if len(batch) > 0 {
+			if len(batch.Jobs) > 0 {
 				q.flush(batch)
-				batch = make([]*domain.SignupJob, 0, q.BatchSize)
+				batch = q.newBatch()
 
 				stopAndDrainTimer(timer)
 				batchTimerC = nil
 			}
 
-			q.flush(retryBatch.Jobs)
+			q.processBatch(retryBatch)
 
 		case job := <-q.MainJobChannel:
-			if len(batch) == 0 {
+			if len(batch.Jobs) == 0 {
+				batch.ID = q.nextBatchID.Add(1)
+
 				timer.Reset(q.BatchWait)
 				batchTimerC = timer.C
 			}
 
-			batch = append(batch, job)
+			batch.Jobs = append(batch.Jobs, job)
 
-			if len(batch) >= q.BatchSize {
+			if len(batch.Jobs) >= q.BatchSize {
 				q.flush(batch)
-				batch = make([]*domain.SignupJob, 0, q.BatchSize)
+				batch = q.newBatch()
 
 				stopAndDrainTimer(timer)
 				batchTimerC = nil
@@ -71,7 +77,7 @@ func (q *Queue) worker(ctx context.Context) {
 
 		case <-batchTimerC:
 			q.flush(batch)
-			batch = make([]*domain.SignupJob, 0, q.BatchSize)
+			batch = q.newBatch()
 
 			batchTimerC = nil
 		}
@@ -89,7 +95,25 @@ func stopAndDrainTimer(timer *time.Timer) {
 	}
 }
 
-func (q *Queue) flush(jobs []*domain.SignupJob) {
-	// TODO: batch processing pipeline.
-	_ = jobs
+func (q *Queue) flush(batch *domain.JobsBatch) {
+	q.processBatch(batch)
+}
+
+// processBatch is the single entry point to the DB, for fresh and retry batches.
+func (q *Queue) processBatch(batch *domain.JobsBatch) {
+	// Breaker open: don't touch the DB. Not a DB attempt, so RetryAttempt stays.
+	if !q.circuitBreaker.AllowRequest() {
+		q.RetryJobChannel <- batch
+		return
+	}
+
+	if err := insertBatch(q.writer, batch); err != nil {
+		q.circuitBreaker.RecordFailure()
+
+		batch.RetryAttempt++
+		q.RetryJobChannel <- batch
+		return
+	}
+
+	q.circuitBreaker.RecordSuccess()
 }

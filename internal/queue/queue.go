@@ -6,33 +6,60 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"gorm.io/gorm"
+
+	"high-throughput-signup/internal/config"
 	"high-throughput-signup/internal/domain"
 )
 
 var ErrQueueFull = errors.New("signup queue is full")
 
 type Queue struct {
-	MainJobChannel    chan *domain.SignupJob
-	RetryJobChannel   chan *domain.JobsBatch
-	ReadyRetryChannel chan *domain.JobsBatch
+	MainJobChannel    chan *domain.SignupJob // fresh signups
+	RetryJobChannel   chan *domain.JobsBatch // failed / breaker-rejected batches → scheduler
+	ReadyRetryChannel chan *domain.JobsBatch // batches whose backoff is over → workers
 
 	BatchSize int
 	BatchWait time.Duration
 
+	// One breaker per shard queue, shared by all its workers.
+	circuitBreaker *CircuitBreaker
+
+	nextBatchID atomic.Int64
+
 	workerCount int
 	wg          sync.WaitGroup
+
+	writer *gorm.DB
+
+	retryBaseBackoff time.Duration
+	retryMaxBackoff  time.Duration
 }
 
-func NewQueue(capacity, batchSize int, batchWait time.Duration, workerCount int) *Queue {
+func NewQueue(cfg config.QueueConfig, workerCount int, writer *gorm.DB) *Queue {
 	return &Queue{
-		MainJobChannel:    make(chan *domain.SignupJob, capacity),
-		RetryJobChannel:   make(chan *domain.JobsBatch, capacity),
-		ReadyRetryChannel: make(chan *domain.JobsBatch, capacity),
-		BatchSize:         batchSize,
-		BatchWait:         batchWait,
-		workerCount:       workerCount,
+		MainJobChannel:    make(chan *domain.SignupJob, cfg.Capacity),
+		RetryJobChannel:   make(chan *domain.JobsBatch, cfg.Capacity),
+		ReadyRetryChannel: make(chan *domain.JobsBatch, cfg.Capacity),
+
+		BatchSize:   cfg.BatchSize,
+		BatchWait:   cfg.BatchWait,
+		workerCount: workerCount,
+
+		writer: writer,
+
+		circuitBreaker: NewCircuitBreaker(
+			cfg.MaxErrorsInWindow,
+			cfg.ErrorWindow,
+			cfg.InitialBackoffTime,
+			cfg.MaxBackoffTime,
+		),
+
+		retryBaseBackoff: cfg.RetryBaseBackoff,
+		retryMaxBackoff:  cfg.RetryMaxBackoff,
 	}
 }
 
