@@ -18,32 +18,64 @@ func (q *Queue) StartWorkers() {
 	}
 }
 
-// worker collects jobs and flushes when the batch is full or the ticker fires.
-// Note: the ticker runs from worker startup, not from the batch's first job.
+// worker collects jobs into a batch:
+//   - the first job of an empty batch starts a one-shot timer,
+//   - a full batch is flushed immediately,
+//   - otherwise the batch is flushed when the timer fires.
 func (q *Queue) worker() {
 	batch := make([]*domain.SignupJob, 0, q.BatchSize)
-	ticker := time.NewTicker(q.BatchWait)
-	defer ticker.Stop()
+
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+
+	var batchTimerC <-chan time.Time // nil until the batch's first job
 
 	for {
 		select {
 		case job := <-q.MainJobChannel:
+			if len(batch) == 0 {
+				timer.Reset(q.BatchWait)
+				batchTimerC = timer.C
+			}
+
 			batch = append(batch, job)
 
 			if len(batch) >= q.BatchSize {
 				q.flush(batch)
 				batch = make([]*domain.SignupJob, 0, q.BatchSize)
+
+				stopAndDrainTimer(timer)
+				batchTimerC = nil
 			}
 
 		case retryBatch := <-q.ReadyRetryChannel:
-			// TODO: process retryBatch (wired into the pipeline later).
-			_ = retryBatch
-
-		case <-ticker.C:
+			// Flush pending new jobs before the already-formed retry batch.
 			if len(batch) > 0 {
 				q.flush(batch)
 				batch = make([]*domain.SignupJob, 0, q.BatchSize)
+
+				stopAndDrainTimer(timer)
+				batchTimerC = nil
 			}
+
+			q.flush(retryBatch.Jobs)
+
+		case <-batchTimerC:
+			q.flush(batch)
+			batch = make([]*domain.SignupJob, 0, q.BatchSize)
+
+			batchTimerC = nil
+		}
+	}
+}
+
+// stopAndDrainTimer stops the timer and, if it already fired, removes the
+// pending value from timer.C without blocking.
+func stopAndDrainTimer(timer *time.Timer) {
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
 		}
 	}
 }
