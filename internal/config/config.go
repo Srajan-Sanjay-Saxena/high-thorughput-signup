@@ -32,10 +32,13 @@ type QueueConfig struct {
 	// Retry scheduler
 	RetryBaseBackoff time.Duration `env:"RETRY_BASE_BACKOFF" envDefault:"1s"`
 	RetryMaxBackoff  time.Duration `env:"RETRY_MAX_BACKOFF"  envDefault:"16s"`
+	RetryMaxAttempts uint32        `env:"RETRY_MAX_ATTEMPTS" envDefault:"5"` // DB failures before a batch is failed
 }
 
 type ServerConfig struct {
 	Port string `env:"PORT" envDefault:"8080"`
+	// How long a signup request waits for its job's result.
+	RequestTimeout time.Duration `env:"REQUEST_TIMEOUT" envDefault:"7s"`
 }
 
 type AuthConfig struct {

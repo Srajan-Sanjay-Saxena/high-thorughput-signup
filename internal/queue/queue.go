@@ -15,7 +15,10 @@ import (
 	"high-throughput-signup/internal/domain"
 )
 
-var ErrQueueFull = errors.New("signup queue is full")
+var (
+	ErrQueueFull        = errors.New("signup queue is full")
+	ErrRetriesExhausted = errors.New("signup failed after all retries")
+)
 
 type Queue struct {
 	MainJobChannel    chan *domain.SignupJob // fresh signups
@@ -37,6 +40,7 @@ type Queue struct {
 
 	retryBaseBackoff time.Duration
 	retryMaxBackoff  time.Duration
+	retryMaxAttempts uint32
 }
 
 func NewQueue(cfg config.QueueConfig, workerCount int, writer *gorm.DB) *Queue {
@@ -60,6 +64,7 @@ func NewQueue(cfg config.QueueConfig, workerCount int, writer *gorm.DB) *Queue {
 
 		retryBaseBackoff: cfg.RetryBaseBackoff,
 		retryMaxBackoff:  cfg.RetryMaxBackoff,
+		retryMaxAttempts: cfg.RetryMaxAttempts,
 	}
 }
 

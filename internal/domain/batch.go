@@ -7,3 +7,10 @@ type JobsBatch struct {
 	Jobs         []*SignupJob
 	RetryAttempt uint32
 }
+
+// Complete reports the same outcome to every job in the batch.
+func (b *JobsBatch) Complete(err error) {
+	for _, job := range b.Jobs {
+		job.Complete(err)
+	}
+}

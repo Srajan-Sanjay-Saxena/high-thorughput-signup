@@ -20,3 +20,12 @@ func NewSignupJob(userID, googleSub, email, name string) *SignupJob {
 		Result:    make(chan error, 1),
 	}
 }
+
+// Complete reports the outcome to the waiting handler. nil = the user row is saved.
+// Never blocks, and a second call is ignored.
+func (j *SignupJob) Complete(err error) {
+	select {
+	case j.Result <- err:
+	default:
+	}
+}

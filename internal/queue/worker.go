@@ -100,6 +100,7 @@ func (q *Queue) flush(batch *domain.JobsBatch) {
 }
 
 // processBatch is the single entry point to the DB, for fresh and retry batches.
+// Every path ends with each job's Result filled, or the batch sent to retry.
 func (q *Queue) processBatch(batch *domain.JobsBatch) {
 	// Breaker open: don't touch the DB. Not a DB attempt, so RetryAttempt stays.
 	if !q.circuitBreaker.AllowRequest() {
@@ -111,9 +112,15 @@ func (q *Queue) processBatch(batch *domain.JobsBatch) {
 		q.circuitBreaker.RecordFailure()
 
 		batch.RetryAttempt++
+		if batch.RetryAttempt > q.retryMaxAttempts {
+			batch.Complete(ErrRetriesExhausted) // final signal: the handlers stop waiting
+			return
+		}
+
 		q.RetryJobChannel <- batch
 		return
 	}
 
 	q.circuitBreaker.RecordSuccess()
+	batch.Complete(nil) // final signal: every user in the batch is saved
 }

@@ -2,6 +2,8 @@
 package database
 
 import (
+	"log"
+	"os"
 	"time"
 
 	"gorm.io/driver/postgres"
@@ -16,7 +18,11 @@ func Open(dsn string, poolSize int) (*gorm.DB, error) {
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		SkipDefaultTransaction: true, // one INSERT is already atomic: no extra BEGIN/COMMIT
 		PrepareStmt:            true,
-		Logger:                 logger.Default.LogMode(logger.Warn),
+		Logger: logger.New(log.New(os.Stdout, "", log.LstdFlags), logger.Config{
+			SlowThreshold:        200 * time.Millisecond,
+			LogLevel:             logger.Warn,
+			ParameterizedQueries: true, // log SQL without values: no emails/names in logs
+		}),
 	})
 	if err != nil {
 		return nil, err
