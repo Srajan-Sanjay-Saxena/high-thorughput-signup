@@ -39,6 +39,8 @@ type ServerConfig struct {
 	Port string `env:"PORT" envDefault:"8080"`
 	// How long a signup request waits for its job's result.
 	RequestTimeout time.Duration `env:"REQUEST_TIMEOUT" envDefault:"7s"`
+	// Total time allowed for graceful shutdown (HTTP + queue draining).
+	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
 }
 
 type AuthConfig struct {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"high-throughput-signup/internal/config"
 	"high-throughput-signup/internal/database"
@@ -38,12 +39,16 @@ func run() error {
 	var dbh database.DBHandler
 	shards := make([]*shard.ShardConnections, 0, len(cfg.Database.ShardDSNs))
 	queues := make(map[int]*queue.Queue, len(cfg.Database.ShardDSNs))
+	writers := make([]*gorm.DB, 0, len(cfg.Database.ShardDSNs))
+	defer func() { closeAll(writers) }() // closure: sees the slice after it's filled
 
 	for id, dsn := range cfg.Database.ShardDSNs {
 		writer, err := database.Open(dsn, cfg.Database.PoolSize)
 		if err != nil {
 			return err
 		}
+		writers = append(writers, writer)
+
 		// v1 convenience; production runs migrations as a separate deploy step.
 		if err := dbh.MigrateUser(writer); err != nil {
 			return err
@@ -56,10 +61,8 @@ func run() error {
 	registry := shard.NewShardRegistry(cfg.Database.BucketCount, shards)
 	ids := shard.NewUserIDGenerator(cfg.Auth.UserIDSecret)
 
-	queueCtx, stopQueues := context.WithCancel(context.Background())
-	defer stopQueues()
 	for _, q := range queues {
-		q.Start(queueCtx)
+		q.Start(context.Background()) // stopped explicitly by BeginShutdown below
 	}
 
 	signupHandler := handler.NewSignupHandler(
@@ -88,23 +91,54 @@ func run() error {
 
 	select {
 	case <-ctx.Done():
+		log.Printf("shutdown signal received")
 	case err := <-errCh:
 		return err
 	}
 
-	// Stop accepting requests, let in-flight handlers finish, then stop the queues.
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.RequestTimeout+time.Second)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("http shutdown: %v", err)
-	}
+	return shutdown(srv, queues, cfg.Server.ShutdownTimeout)
+}
 
-	stopQueues()
+// shutdown, in order, within one time budget:
+//  1. queues stop admitting and start draining: partial batches are flushed now
+//     and pending retries get one last attempt, so in-flight handlers get their
+//     results quickly instead of waiting for BatchWait or a backoff;
+//  2. the HTTP server stops accepting connections and waits for in-flight handlers;
+//  3. we wait for every queue to finish draining;
+//  4. the DB pools are closed (deferred in run).
+func shutdown(srv *http.Server, queues map[int]*queue.Queue, budget time.Duration) error {
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+
 	for _, q := range queues {
 		q.BeginShutdown()
 	}
-	for _, q := range queues {
-		_ = q.Wait(context.Background())
+
+	var errs []error
+	if err := srv.Shutdown(ctx); err != nil {
+		errs = append(errs, err)
 	}
+
+	for id, q := range queues {
+		if err := q.Wait(ctx); err != nil {
+			errs = append(errs, err)
+			log.Printf("shard %d queue did not finish draining: %v", id, err)
+		}
+	}
+
+	if err := errors.Join(errs...); err != nil {
+		log.Printf("shutdown incomplete after %s: %v", time.Since(started).Round(time.Millisecond), err)
+		return err
+	}
+	log.Printf("shutdown complete in %s", time.Since(started).Round(time.Millisecond))
 	return nil
+}
+
+func closeAll(writers []*gorm.DB) {
+	for _, w := range writers {
+		if sqlDB, err := w.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	}
 }

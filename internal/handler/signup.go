@@ -48,7 +48,7 @@ func (h *SignupHandler) Signup(c *gin.Context) {
 	switch {
 	case err == nil:
 		c.JSON(http.StatusCreated, gin.H{"message": "Signup successful", "user_id": userID})
-	case errors.Is(err, queue.ErrQueueFull):
+	case errors.Is(err, queue.ErrQueueFull), errors.Is(err, queue.ErrShuttingDown):
 		c.Header("Retry-After", "1")
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "busy, retry"})
 	case errors.Is(err, service.ErrTimeout):
