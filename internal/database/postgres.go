@@ -7,6 +7,8 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"high-throughput-signup/internal/domain"
 )
 
 // Open connects to one shard with a fixed-size pool.
@@ -30,4 +32,14 @@ func Open(dsn string, poolSize int) (*gorm.DB, error) {
 	sqlDB.SetConnMaxIdleTime(30 * time.Minute)
 
 	return db, nil
+}
+
+// DBHandler groups schema operations.
+type DBHandler struct{}
+
+// MigrateUser creates/updates the users table on one shard.
+// Run it against every shard. In production this belongs to a controlled
+// deploy step, not to every instance at startup.
+func (h *DBHandler) MigrateUser(db *gorm.DB) error {
+	return db.AutoMigrate(&domain.User{})
 }
