@@ -3,6 +3,7 @@
 package queue
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -43,4 +44,20 @@ func (q *Queue) Enqueue(job *domain.SignupJob) error {
 	default:
 		return ErrQueueFull
 	}
+}
+
+// Start runs the workers and the retry scheduler.
+func (q *Queue) Start(ctx context.Context) {
+	q.StartWorkers()
+
+	q.wg.Add(1)
+	go func() {
+		defer q.wg.Done()
+		q.RetryScheduler(ctx)
+	}()
+}
+
+// Wait blocks until every goroutine started by Start has returned.
+func (q *Queue) Wait() {
+	q.wg.Wait()
 }
