@@ -48,7 +48,7 @@ func (q *Queue) Enqueue(job *domain.SignupJob) error {
 
 // Start runs the workers and the retry scheduler.
 func (q *Queue) Start(ctx context.Context) {
-	q.StartWorkers()
+	q.StartWorkers(ctx)
 
 	q.wg.Add(1)
 	go func() {

@@ -1,19 +1,20 @@
 package queue
 
 import (
+	"context"
 	"time"
 
 	"high-throughput-signup/internal/domain"
 )
 
 // StartWorkers starts workerCount goroutines, each with its own local batch.
-func (q *Queue) StartWorkers() {
+func (q *Queue) StartWorkers(ctx context.Context) {
 	for i := 0; i < q.workerCount; i++ {
 		q.wg.Add(1)
 
 		go func() {
 			defer q.wg.Done()
-			q.worker()
+			q.worker(ctx)
 		}()
 	}
 }
@@ -22,11 +23,14 @@ func (q *Queue) StartWorkers() {
 //   - the first job of an empty batch starts a one-shot timer,
 //   - a full batch is flushed immediately,
 //   - otherwise the batch is flushed when the timer fires.
-func (q *Queue) worker() {
+//
+// Cancelling ctx stops it immediately (no draining yet).
+func (q *Queue) worker(ctx context.Context) {
 	batch := make([]*domain.SignupJob, 0, q.BatchSize)
 
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
+	defer timer.Stop()
 
 	var batchTimerC <-chan time.Time // nil until the batch's first job
 
@@ -34,6 +38,9 @@ func (q *Queue) worker() {
 		// One select. The retry case is first for readability only:
 		// Go picks randomly among ready cases, so order is not priority.
 		select {
+		case <-ctx.Done():
+			return
+
 		case retryBatch := <-q.ReadyRetryChannel:
 			// Flush pending new jobs before the already-formed retry batch.
 			if len(batch) > 0 {
