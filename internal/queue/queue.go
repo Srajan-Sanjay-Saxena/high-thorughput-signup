@@ -13,7 +13,8 @@ import (
 var ErrQueueFull = errors.New("signup queue is full")
 
 type Queue struct {
-	MainJobChannel chan *domain.SignupJob
+	MainJobChannel    chan *domain.SignupJob
+	ReadyRetryChannel chan *domain.JobsBatch
 
 	BatchSize int
 	BatchWait time.Duration
@@ -24,10 +25,11 @@ type Queue struct {
 
 func NewQueue(capacity, batchSize int, batchWait time.Duration, workerCount int) *Queue {
 	return &Queue{
-		MainJobChannel: make(chan *domain.SignupJob, capacity),
-		BatchSize:      batchSize,
-		BatchWait:      batchWait,
-		workerCount:    workerCount,
+		MainJobChannel:    make(chan *domain.SignupJob, capacity),
+		ReadyRetryChannel: make(chan *domain.JobsBatch, capacity),
+		BatchSize:         batchSize,
+		BatchWait:         batchWait,
+		workerCount:       workerCount,
 	}
 }
 

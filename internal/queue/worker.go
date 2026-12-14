@@ -35,6 +35,10 @@ func (q *Queue) worker() {
 				batch = make([]*domain.SignupJob, 0, q.BatchSize)
 			}
 
+		case retryBatch := <-q.ReadyRetryChannel:
+			// TODO: process retryBatch (wired into the pipeline later).
+			_ = retryBatch
+
 		case <-ticker.C:
 			if len(batch) > 0 {
 				q.flush(batch)
