@@ -101,7 +101,10 @@ func run() error {
 
 	stopQueues()
 	for _, q := range queues {
-		q.Wait()
+		q.BeginShutdown()
+	}
+	for _, q := range queues {
+		_ = q.Wait(context.Background())
 	}
 	return nil
 }

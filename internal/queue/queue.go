@@ -18,6 +18,7 @@ import (
 var (
 	ErrQueueFull        = errors.New("signup queue is full")
 	ErrRetriesExhausted = errors.New("signup failed after all retries")
+	ErrShuttingDown     = errors.New("signup queue is shutting down")
 )
 
 type Queue struct {
@@ -41,6 +42,12 @@ type Queue struct {
 	retryBaseBackoff time.Duration
 	retryMaxBackoff  time.Duration
 	retryMaxAttempts uint32
+
+	// Shutdown.
+	admitMu       sync.RWMutex // Enqueue holds R; BeginShutdown holds W → no job slips in after draining starts
+	draining      atomic.Bool  // set once; workers and processBatch read it
+	stop          context.CancelFunc
+	schedulerDone chan struct{} // closed when the scheduler has handed every pending retry to the workers
 }
 
 func NewQueue(cfg config.QueueConfig, workerCount int, writer *gorm.DB) *Queue {
@@ -65,11 +72,21 @@ func NewQueue(cfg config.QueueConfig, workerCount int, writer *gorm.DB) *Queue {
 		retryBaseBackoff: cfg.RetryBaseBackoff,
 		retryMaxBackoff:  cfg.RetryMaxBackoff,
 		retryMaxAttempts: cfg.RetryMaxAttempts,
+
+		schedulerDone: make(chan struct{}),
 	}
 }
 
 // Enqueue never blocks: a full queue is rejected immediately (the caller answers 503).
+// Once shutdown has begun, every new job is rejected.
 func (q *Queue) Enqueue(job *domain.SignupJob) error {
+	q.admitMu.RLock()
+	defer q.admitMu.RUnlock()
+
+	if q.draining.Load() {
+		return ErrShuttingDown
+	}
+
 	select {
 	case q.MainJobChannel <- job:
 		return nil
@@ -78,18 +95,49 @@ func (q *Queue) Enqueue(job *domain.SignupJob) error {
 	}
 }
 
-// Start runs the workers and the retry scheduler.
+// Start runs the workers and the retry scheduler until BeginShutdown (or ctx) stops them.
 func (q *Queue) Start(ctx context.Context) {
-	q.StartWorkers(ctx)
+	runCtx, cancel := context.WithCancel(ctx)
+	q.stop = cancel
+
+	q.StartWorkers(runCtx)
 
 	q.wg.Add(1)
 	go func() {
 		defer q.wg.Done()
-		q.RetryScheduler(ctx)
+		q.RetryScheduler(runCtx)
 	}()
 }
 
-// Wait blocks until every goroutine started by Start has returned.
-func (q *Queue) Wait() {
-	q.wg.Wait()
+// BeginShutdown stops admitting jobs and switches workers and scheduler to drain mode:
+//   - workers flush their partial batches now (no waiting for BatchWait),
+//   - the scheduler releases every pending retry immediately for one last attempt,
+//   - failures are no longer re-queued; jobs get their final result.
+//
+// It returns immediately; use Wait to block until draining is done.
+func (q *Queue) BeginShutdown() {
+	q.admitMu.Lock()
+	alreadyDraining := q.draining.Swap(true)
+	q.admitMu.Unlock()
+
+	if !alreadyDraining && q.stop != nil {
+		q.stop()
+	}
+}
+
+// Wait blocks until every worker and the scheduler have finished draining,
+// or ctx ends first (then the remaining work is abandoned).
+func (q *Queue) Wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		q.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

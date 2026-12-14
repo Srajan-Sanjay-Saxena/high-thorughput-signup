@@ -38,12 +38,15 @@ func (h *RetryHeap) Pop() any {
 
 // RetryScheduler keeps failed batches until their backoff ends, then releases
 // them to ReadyRetryChannel. One reusable timer is set to the earliest deadline.
+// On shutdown it releases every pending batch at once (one last attempt),
+// then closes schedulerDone.
 func (q *Queue) RetryScheduler(ctx context.Context) {
 	retryQueue := &RetryHeap{}
 	heap.Init(retryQueue)
 
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
+	defer timer.Stop()
 
 	var timerC <-chan time.Time
 
@@ -56,29 +59,17 @@ func (q *Queue) RetryScheduler(ctx context.Context) {
 				duration = 0
 			}
 
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-
+			stopAndDrainTimer(timer)
 			timer.Reset(duration)
 			timerC = timer.C
 		} else {
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-
+			stopAndDrainTimer(timer)
 			timerC = nil
 		}
 
 		select {
 		case <-ctx.Done():
-			timer.Stop()
+			q.releaseAll(retryQueue)
 			return
 
 		case batch := <-q.RetryJobChannel:
@@ -104,12 +95,23 @@ func (q *Queue) RetryScheduler(ctx context.Context) {
 				select {
 				case q.ReadyRetryChannel <- entry.Batch:
 				case <-ctx.Done():
-					timer.Stop()
+					heap.Push(retryQueue, entry) // don't lose it: release it with the rest
+					q.releaseAll(retryQueue)
 					return
 				}
 			}
 		}
 	}
+}
+
+// releaseAll hands every pending batch to the draining workers, ignoring backoff,
+// then signals that the scheduler is done.
+func (q *Queue) releaseAll(retryQueue *RetryHeap) {
+	for retryQueue.Len() > 0 {
+		entry := heap.Pop(retryQueue).(*RetryEntry)
+		q.ReadyRetryChannel <- entry.Batch // workers are draining, so this is consumed
+	}
+	close(q.schedulerDone)
 }
 
 // retryDelay: attempt 0 (breaker rejection) and 1 → base; then doubles, capped.
