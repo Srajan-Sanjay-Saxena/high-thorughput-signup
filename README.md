@@ -145,24 +145,21 @@ internal/database/           per-shard GORM pool, users migration
 internal/queue/              queue, workers + batching, retry scheduler, circuit breaker, batch INSERT
 internal/service/            signup use case: route, enqueue, wait for the result
 internal/handler/            Gin handler
+test/integration/            integration + end-to-end HTTP tests (testcontainers, build tag "integration")
 future.md                    deferred work (HMAC key migration)
 ```
 
 ## Testing
 
 ```bash
-go test -race ./...          # unit + integration (needs Docker)
-go test -short -race ./...   # unit tests only, no Docker
+go test -race ./...                                # unit tests (no Docker)
+go test -race -tags=integration ./test/...         # integration tests (needs Docker)
 ```
 
-- **Unit tests** cover config loading and validation, the HMAC `userId`, buckets and shard routing, `Result` delivery, every circuit-breaker transition, retry delay and heap order, non-blocking `Enqueue`, and drain-mode `processBatch`.
-- **Integration tests** (`internal/queue/integration_test.go`) start a real **Postgres 17** with [testcontainers-go](https://golang.testcontainers.org/). Each test gets its own fresh database. They cover:
-  - batch INSERT, including duplicates skipped by `ON CONFLICT DO NOTHING`;
-  - the full pipeline (every job saved and answered);
-  - a full batch sent without waiting;
-  - a retry succeeding once the DB recovers;
-  - retries running out;
-  - graceful shutdown: partial batches flushed immediately, pending retries getting a last attempt, and late jobs rejected.
+- **Unit tests** live next to the code in `internal/`. They cover config loading and validation, the HMAC `userId`, buckets and shard routing, `Result` delivery, every circuit-breaker transition, retry delay and heap order, non-blocking `Enqueue`, and drain-mode `processBatch`.
+- **Integration tests** live in [`test/integration/`](test/integration) behind the `integration` build tag. They start a real **Postgres 17** with [testcontainers-go](https://golang.testcontainers.org/), and every test gets its own fresh databases. They use only the public API.
+  - `queue_test.go`: the pipeline (every job saved and answered, duplicates skipped, a full batch sent without waiting), retries (success once the DB recovers, retries running out), and graceful shutdown (partial batch flushed immediately, pending retry gets a last attempt, late jobs rejected).
+  - `signup_api_test.go`: **end to end through HTTP** (Gin handler → service → shard queue → worker → Postgres, on two shard databases). It checks `201` with the user on the right shard, 100 concurrent signups spread across both shards, a double-click giving the same `user_id` and a single row, `400` for a bad body, `504` when no result comes in time, and `503` with `Retry-After` when the queue is full or shutting down.
 
 The first run pulls the `postgres:17-alpine` image, so it takes longer.
 
