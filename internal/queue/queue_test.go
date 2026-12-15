@@ -9,7 +9,7 @@ import (
 	"high-throughput-signup/internal/domain"
 )
 
-func testConfig() config.QueueConfig {
+func newTestQueueConfig() config.QueueConfig {
 	return config.QueueConfig{
 		Capacity:           100,
 		BatchSize:          10,
@@ -24,28 +24,28 @@ func testConfig() config.QueueConfig {
 	}
 }
 
-func newJob(id string) *domain.SignupJob {
+func newTestJob(id string) *domain.SignupJob {
 	return domain.NewSignupJob(id, "sub-"+id, id+"@x.com", "N")
 }
 
-func openBreaker(q *Queue) {
+func forceBreakerOpen(q *Queue) {
 	q.circuitBreaker.mu.Lock()
 	q.circuitBreaker.state = CircuitOpen
 	q.circuitBreaker.openUntil = time.Now().Add(time.Hour)
 	q.circuitBreaker.mu.Unlock()
 }
 
-func TestEnqueue_FullQueueIsRejectedWithoutBlocking(t *testing.T) {
-	cfg := testConfig()
+func TestQueueEnqueue_WhenQueueIsFull_ReturnsErrQueueFullWithoutBlocking(t *testing.T) {
+	cfg := newTestQueueConfig()
 	cfg.Capacity = 1
 	q := NewQueue(cfg, 1, nil)
 
-	if err := q.Enqueue(newJob("a")); err != nil {
+	if err := q.Enqueue(newTestJob("a")); err != nil {
 		t.Fatalf("first Enqueue: %v", err)
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- q.Enqueue(newJob("b")) }()
+	go func() { done <- q.Enqueue(newTestJob("b")) }()
 
 	select {
 	case err := <-done:
@@ -57,20 +57,20 @@ func TestEnqueue_FullQueueIsRejectedWithoutBlocking(t *testing.T) {
 	}
 }
 
-func TestEnqueue_RejectedAfterShutdownBegins(t *testing.T) {
-	q := NewQueue(testConfig(), 1, nil)
+func TestQueueEnqueue_AfterBeginShutdown_ReturnsErrShuttingDown(t *testing.T) {
+	q := NewQueue(newTestQueueConfig(), 1, nil)
 	q.BeginShutdown()
 
-	if err := q.Enqueue(newJob("a")); !errors.Is(err, ErrShuttingDown) {
+	if err := q.Enqueue(newTestJob("a")); !errors.Is(err, ErrShuttingDown) {
 		t.Fatalf("err = %v, want ErrShuttingDown", err)
 	}
 }
 
-func TestProcessBatch_BreakerOpen_GoesToRetryWithoutUsingAnAttempt(t *testing.T) {
-	q := NewQueue(testConfig(), 1, nil) // nil writer: the DB must not be touched
-	openBreaker(q)
+func TestQueueProcessBatch_WhenBreakerIsOpen_SendsBatchToRetryWithoutCountingAnAttempt(t *testing.T) {
+	q := NewQueue(newTestQueueConfig(), 1, nil) // nil writer: the DB must not be touched
+	forceBreakerOpen(q)
 
-	batch := &domain.JobsBatch{Jobs: []*domain.SignupJob{newJob("a")}}
+	batch := &domain.JobsBatch{Jobs: []*domain.SignupJob{newTestJob("a")}}
 	q.processBatch(batch)
 
 	select {
@@ -83,12 +83,12 @@ func TestProcessBatch_BreakerOpen_GoesToRetryWithoutUsingAnAttempt(t *testing.T)
 	}
 }
 
-func TestProcessBatch_BreakerOpenWhileDraining_CompletesJobs(t *testing.T) {
-	q := NewQueue(testConfig(), 1, nil)
-	openBreaker(q)
+func TestQueueProcessBatch_WhenBreakerIsOpenWhileDraining_CompletesJobsWithErrShuttingDown(t *testing.T) {
+	q := NewQueue(newTestQueueConfig(), 1, nil)
+	forceBreakerOpen(q)
 	q.BeginShutdown()
 
-	job := newJob("a")
+	job := newTestJob("a")
 	q.processBatch(&domain.JobsBatch{Jobs: []*domain.SignupJob{job}})
 
 	if err := <-job.Result; !errors.Is(err, ErrShuttingDown) {

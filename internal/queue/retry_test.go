@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestRetryDelay(t *testing.T) {
+func TestQueueRetryDelay_ForEachAttempt_DoublesFromBaseAndCapsAtMax(t *testing.T) {
 	q := &Queue{retryBaseBackoff: time.Second, retryMaxBackoff: 16 * time.Second}
 
 	cases := []struct {
@@ -30,7 +30,7 @@ func TestRetryDelay(t *testing.T) {
 	}
 }
 
-func TestRetryHeap_PopsEarliestFirst(t *testing.T) {
+func TestRetryHeapPop_WithEntriesPushedOutOfOrder_ReturnsEarliestFirst(t *testing.T) {
 	now := time.Now()
 	h := &RetryHeap{}
 	heap.Init(h)

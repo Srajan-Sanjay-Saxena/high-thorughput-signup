@@ -8,13 +8,13 @@ import (
 
 const validSecret = "test-secret-0123456789abcdefghijklmnop"
 
-func setBaseEnv(t *testing.T) {
+func setRequiredEnv(t *testing.T) {
 	t.Setenv("AUTH_USER_ID_SECRET", validSecret)
 	t.Setenv("DB_SHARD_DSNS", "postgres://a/0|postgres://b/1")
 }
 
-func TestLoad_DefaultsAndShardList(t *testing.T) {
-	setBaseEnv(t)
+func TestLoad_WithOnlyRequiredVars_UsesDefaultsAndSplitsShardDSNs(t *testing.T) {
+	setRequiredEnv(t)
 
 	cfg, err := Load()
 	if err != nil {
@@ -35,7 +35,7 @@ func TestLoad_DefaultsAndShardList(t *testing.T) {
 	}
 }
 
-func TestLoad_MissingRequiredVars(t *testing.T) {
+func TestLoad_WhenRequiredVarsAreEmpty_ReturnsError(t *testing.T) {
 	t.Setenv("AUTH_USER_ID_SECRET", "")
 	t.Setenv("DB_SHARD_DSNS", "")
 
@@ -44,8 +44,8 @@ func TestLoad_MissingRequiredVars(t *testing.T) {
 	}
 }
 
-func TestLoad_ShortSecretRejected(t *testing.T) {
-	setBaseEnv(t)
+func TestLoad_WhenUserIDSecretIsShorterThan32Chars_ReturnsError(t *testing.T) {
+	setRequiredEnv(t)
 	t.Setenv("AUTH_USER_ID_SECRET", "too-short")
 
 	_, err := Load()
@@ -54,8 +54,8 @@ func TestLoad_ShortSecretRejected(t *testing.T) {
 	}
 }
 
-func TestLoad_BucketCountBelowShardCountRejected(t *testing.T) {
-	setBaseEnv(t)
+func TestLoad_WhenBucketCountIsBelowShardCount_ReturnsError(t *testing.T) {
+	setRequiredEnv(t)
 	t.Setenv("DB_BUCKET_COUNT", "1")
 
 	_, err := Load()

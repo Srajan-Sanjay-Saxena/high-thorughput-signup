@@ -7,7 +7,7 @@ import (
 
 const testSecret = "test-secret-0123456789abcdefghijklmnop"
 
-func TestGenerate_SameSubSameID(t *testing.T) {
+func TestUserIDGeneratorGenerate_ForSameGoogleSub_ReturnsSameUserID(t *testing.T) {
 	g := NewUserIDGenerator(testSecret)
 
 	a := g.Generate("110169484474386276334")
@@ -18,7 +18,7 @@ func TestGenerate_SameSubSameID(t *testing.T) {
 	}
 }
 
-func TestGenerate_Is64HexChars(t *testing.T) {
+func TestUserIDGeneratorGenerate_ForAnyGoogleSub_Returns64CharHex(t *testing.T) {
 	id := NewUserIDGenerator(testSecret).Generate("1001")
 
 	if len(id) != 64 {
@@ -29,7 +29,7 @@ func TestGenerate_Is64HexChars(t *testing.T) {
 	}
 }
 
-func TestGenerate_DiffersBySubAndBySecret(t *testing.T) {
+func TestUserIDGeneratorGenerate_ForDifferentSubOrSecret_ReturnsDifferentUserID(t *testing.T) {
 	g := NewUserIDGenerator(testSecret)
 	other := NewUserIDGenerator(testSecret + "-other")
 

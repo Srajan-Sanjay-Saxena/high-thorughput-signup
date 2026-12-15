@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestComplete_DeliversOnceAndNeverBlocks(t *testing.T) {
+func TestSignupJobComplete_WhenCalledTwice_DeliversOnlyFirstResultWithoutBlocking(t *testing.T) {
 	job := NewSignupJob("u1", "sub", "a@x.com", "A")
 	first := errors.New("first")
 
@@ -22,7 +22,7 @@ func TestComplete_DeliversOnceAndNeverBlocks(t *testing.T) {
 	}
 }
 
-func TestComplete_WorksWhenNobodyIsListening(t *testing.T) {
+func TestSignupJobComplete_WhenNoReceiverIsWaiting_BuffersTheResult(t *testing.T) {
 	// The handler may already have timed out: the buffered channel still accepts the result.
 	job := NewSignupJob("u1", "sub", "a@x.com", "A")
 	job.Complete(nil)
@@ -32,7 +32,7 @@ func TestComplete_WorksWhenNobodyIsListening(t *testing.T) {
 	}
 }
 
-func TestBatchComplete_ReachesEveryJob(t *testing.T) {
+func TestJobsBatchComplete_WithSeveralJobs_DeliversResultToEveryJob(t *testing.T) {
 	batch := &JobsBatch{}
 	for i := range 3 {
 		batch.Jobs = append(batch.Jobs, NewSignupJob(string(rune('a'+i)), "sub", "e", "n"))

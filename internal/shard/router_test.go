@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestGetBucketID_InRangeAndStable(t *testing.T) {
+func TestGetBucketID_ForAnyUserID_ReturnsStableBucketWithinRange(t *testing.T) {
 	g := NewUserIDGenerator(testSecret)
 
 	for i := range 1000 {
@@ -21,7 +21,7 @@ func TestGetBucketID_InRangeAndStable(t *testing.T) {
 	}
 }
 
-func TestGetShardID_EvenSplitAcrossTwoShards(t *testing.T) {
+func TestShardRegistryGetShardID_WithTwoShards_SplitsUsersRoughlyEvenly(t *testing.T) {
 	r := NewShardRegistry(1024, []*ShardConnections{{ID: 0}, {ID: 1}})
 	g := NewUserIDGenerator(testSecret)
 
@@ -42,7 +42,7 @@ func TestGetShardID_EvenSplitAcrossTwoShards(t *testing.T) {
 	}
 }
 
-func TestGetShardID_ContiguousRanges(t *testing.T) {
+func TestShardRegistryGetShardID_WithTwoShards_MapsLowerHalfOfBucketsToShard0(t *testing.T) {
 	// 2 shards, 1024 buckets: buckets 0–511 → shard 0, 512–1023 → shard 1.
 	r := NewShardRegistry(1024, []*ShardConnections{{ID: 0}, {ID: 1}})
 	g := NewUserIDGenerator(testSecret)
@@ -61,7 +61,7 @@ func TestGetShardID_ContiguousRanges(t *testing.T) {
 	}
 }
 
-func TestGetShardForUser_ReturnsTheShard(t *testing.T) {
+func TestShardRegistryGetShardForUser_WhenShardExists_ReturnsThatShard(t *testing.T) {
 	r := NewShardRegistry(1024, []*ShardConnections{{ID: 0}, {ID: 1}})
 	id := NewUserIDGenerator(testSecret).Generate("1001")
 
@@ -74,7 +74,7 @@ func TestGetShardForUser_ReturnsTheShard(t *testing.T) {
 	}
 }
 
-func TestGetShardForUser_MissingShardIsAnError(t *testing.T) {
+func TestShardRegistryGetShardForUser_WhenShardHasNoConnection_ReturnsError(t *testing.T) {
 	// Two connections but with IDs 0 and 5: users routed to shard 1 have no connection.
 	r := NewShardRegistry(1024, []*ShardConnections{{ID: 0}, {ID: 5}})
 	g := NewUserIDGenerator(testSecret)

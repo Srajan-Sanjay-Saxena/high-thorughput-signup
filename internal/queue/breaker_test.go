@@ -7,32 +7,32 @@ import (
 
 // Short real durations keep these tests fast; margins are generous to avoid flakiness.
 const (
-	window  = 200 * time.Millisecond
-	backoff = 60 * time.Millisecond
-	maxBack = 200 * time.Millisecond
+	testErrorWindow    = 200 * time.Millisecond
+	testInitialBackoff = 60 * time.Millisecond
+	testMaxBackoff     = 200 * time.Millisecond
 )
 
-func newBreaker(maxErrors int) *CircuitBreaker {
-	return NewCircuitBreaker(maxErrors, window, backoff, maxBack)
+func newTestBreaker(maxErrors int) *CircuitBreaker {
+	return NewCircuitBreaker(maxErrors, testErrorWindow, testInitialBackoff, testMaxBackoff)
 }
 
-func failTimes(cb *CircuitBreaker, n int) {
+func recordFailures(cb *CircuitBreaker, n int) {
 	for range n {
 		cb.RecordFailure()
 	}
 }
 
-func TestBreaker_StartsClosed(t *testing.T) {
-	cb := newBreaker(3)
+func TestCircuitBreakerAllowRequest_WhenNew_AllowsRequests(t *testing.T) {
+	cb := newTestBreaker(3)
 	if !cb.AllowRequest() {
 		t.Fatal("a new breaker must allow requests")
 	}
 }
 
-func TestBreaker_OpensAfterMaxErrorsInWindow(t *testing.T) {
-	cb := newBreaker(3)
+func TestCircuitBreakerRecordFailure_WhenMaxErrorsReachedInWindow_OpensCircuit(t *testing.T) {
+	cb := newTestBreaker(3)
 
-	failTimes(cb, 2)
+	recordFailures(cb, 2)
 	if !cb.AllowRequest() {
 		t.Fatal("2 of 3 errors must not open the breaker")
 	}
@@ -46,27 +46,27 @@ func TestBreaker_OpensAfterMaxErrorsInWindow(t *testing.T) {
 	}
 }
 
-func TestBreaker_ErrorsOutsideWindowDontCount(t *testing.T) {
-	cb := newBreaker(3)
+func TestCircuitBreakerRecordFailure_WhenErrorsAreSpreadAcrossWindows_StaysClosed(t *testing.T) {
+	cb := newTestBreaker(3)
 
-	failTimes(cb, 2)
-	time.Sleep(window + 50*time.Millisecond)
-	failTimes(cb, 2)
+	recordFailures(cb, 2)
+	time.Sleep(testErrorWindow + 50*time.Millisecond)
+	recordFailures(cb, 2)
 
 	if cb.state != CircuitClosed {
 		t.Fatal("2 old + 2 new errors (never 3 inside one window) must keep it CLOSED")
 	}
 }
 
-func TestBreaker_HalfOpenAllowsExactlyOneProbe(t *testing.T) {
-	cb := newBreaker(1)
+func TestCircuitBreakerAllowRequest_AfterOpenBackoffExpires_AllowsExactlyOneProbe(t *testing.T) {
+	cb := newTestBreaker(1)
 	cb.RecordFailure() // open
 
 	if cb.AllowRequest() {
 		t.Fatal("must reject while OPEN")
 	}
 
-	time.Sleep(backoff + 30*time.Millisecond)
+	time.Sleep(testInitialBackoff + 30*time.Millisecond)
 
 	if !cb.AllowRequest() {
 		t.Fatal("after the backoff, the first caller must get the probe")
@@ -79,10 +79,10 @@ func TestBreaker_HalfOpenAllowsExactlyOneProbe(t *testing.T) {
 	}
 }
 
-func TestBreaker_ProbeSuccessCloses(t *testing.T) {
-	cb := newBreaker(1)
+func TestCircuitBreakerRecordSuccess_WhenHalfOpenProbeSucceeds_ClosesAndResetsState(t *testing.T) {
+	cb := newTestBreaker(1)
 	cb.RecordFailure()
-	time.Sleep(backoff + 30*time.Millisecond)
+	time.Sleep(testInitialBackoff + 30*time.Millisecond)
 	cb.AllowRequest() // probe
 
 	cb.RecordSuccess()
@@ -90,15 +90,15 @@ func TestBreaker_ProbeSuccessCloses(t *testing.T) {
 	if cb.state != CircuitClosed || !cb.AllowRequest() {
 		t.Fatal("a successful probe must close the breaker")
 	}
-	if cb.currentBackoff != backoff || len(cb.errorTimestamps) != 0 {
+	if cb.currentBackoff != testInitialBackoff || len(cb.errorTimestamps) != 0 {
 		t.Fatal("closing must reset backoff and error history")
 	}
 }
 
-func TestBreaker_ProbeFailureReopensWithDoubledBackoff(t *testing.T) {
-	cb := newBreaker(1)
+func TestCircuitBreakerRecordFailure_WhenHalfOpenProbeFails_ReopensWithDoubledBackoff(t *testing.T) {
+	cb := newTestBreaker(1)
 	cb.RecordFailure()
-	time.Sleep(backoff + 30*time.Millisecond)
+	time.Sleep(testInitialBackoff + 30*time.Millisecond)
 	cb.AllowRequest() // probe
 
 	cb.RecordFailure() // probe failed
@@ -106,18 +106,18 @@ func TestBreaker_ProbeFailureReopensWithDoubledBackoff(t *testing.T) {
 	if cb.state != CircuitOpen {
 		t.Fatalf("state = %v, want OPEN", cb.state)
 	}
-	if cb.currentBackoff != 2*backoff {
-		t.Fatalf("backoff = %v, want %v", cb.currentBackoff, 2*backoff)
+	if cb.currentBackoff != 2*testInitialBackoff {
+		t.Fatalf("backoff = %v, want %v", cb.currentBackoff, 2*testInitialBackoff)
 	}
 
-	time.Sleep(backoff + 20*time.Millisecond) // past the old backoff, before the new one
+	time.Sleep(testInitialBackoff + 20*time.Millisecond) // past the old backoff, before the new one
 	if cb.AllowRequest() {
 		t.Fatal("must still be OPEN: the backoff doubled")
 	}
 }
 
-func TestBreaker_BackoffIsCapped(t *testing.T) {
-	cb := newBreaker(1)
+func TestCircuitBreakerRecordFailure_WhenProbesKeepFailing_CapsBackoffAtMax(t *testing.T) {
+	cb := newTestBreaker(1)
 	cb.RecordFailure()
 
 	for range 5 { // fail the probe repeatedly
@@ -127,14 +127,14 @@ func TestBreaker_BackoffIsCapped(t *testing.T) {
 		cb.RecordFailure()
 	}
 
-	if cb.currentBackoff != maxBack {
-		t.Fatalf("backoff = %v, want the cap %v", cb.currentBackoff, maxBack)
+	if cb.currentBackoff != testMaxBackoff {
+		t.Fatalf("backoff = %v, want the cap %v", cb.currentBackoff, testMaxBackoff)
 	}
 }
 
-func TestBreaker_SuccessWhileClosedIsANoOp(t *testing.T) {
-	cb := newBreaker(3)
-	failTimes(cb, 2)
+func TestCircuitBreakerRecordSuccess_WhenClosed_KeepsErrorHistory(t *testing.T) {
+	cb := newTestBreaker(3)
+	recordFailures(cb, 2)
 
 	cb.RecordSuccess()
 
