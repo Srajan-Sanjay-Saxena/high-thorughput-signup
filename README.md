@@ -82,7 +82,7 @@ cp .env.example .env
 go run ./cmd/server
 ```
 
-The `users` table is created on every shard at startup (`AutoMigrate`). That's fine for v1. In production, run migrations as a separate deploy step.
+The service does not create or migrate schema. The `users` table on every shard is managed by a separate pipeline.
 
 ### Try it
 
@@ -141,7 +141,7 @@ cmd/server/main.go           wiring, HTTP server, graceful shutdown
 internal/config/             env-based configuration
 internal/domain/             User, SignupJob (with Result channel), JobsBatch
 internal/shard/              HMAC userId, fixed buckets, ShardRegistry
-internal/database/           per-shard GORM pool, users migration
+internal/database/           per-shard GORM pool
 internal/queue/              queue, workers + batching, retry scheduler, circuit breaker, batch INSERT
 internal/service/            signup use case: route, enqueue, wait for the result
 internal/handler/            Gin handler

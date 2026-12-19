@@ -66,9 +66,9 @@ func startPostgres(t *testing.T) {
 	}
 }
 
-// newDB creates an isolated database. migrate controls whether the users table exists
+// newDB creates an isolated database. withTable controls whether the users table exists
 // (a missing table is how tests simulate a failing database).
-func newDB(t *testing.T, migrate bool) *gorm.DB {
+func newDB(t *testing.T, withTable bool) *gorm.DB {
 	t.Helper()
 	startPostgres(t)
 
@@ -88,17 +88,17 @@ func newDB(t *testing.T, migrate bool) *gorm.DB {
 	}
 	t.Cleanup(func() { closeDB(db) })
 
-	if migrate {
-		migrateUsers(t, db)
+	if withTable {
+		createUsersTable(t, db)
 	}
 	return db
 }
 
-func migrateUsers(t *testing.T, db *gorm.DB) {
+// createUsersTable is a test fixture. The service itself never creates schema.
+func createUsersTable(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	var h database.DBHandler
-	if err := h.MigrateUser(db); err != nil {
-		t.Fatalf("migrate: %v", err)
+	if err := db.AutoMigrate(&domain.User{}); err != nil {
+		t.Fatalf("create users table: %v", err)
 	}
 }
 

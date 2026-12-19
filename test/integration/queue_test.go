@@ -98,7 +98,7 @@ func TestQueue_RetrySucceedsOnceTheDBRecovers(t *testing.T) {
 	_ = q.Enqueue(job)
 
 	time.Sleep(60 * time.Millisecond) // first attempt fails → retry scheduler
-	migrateUsers(t, db)               // the "DB recovers"
+	createUsersTable(t, db)           // the "DB recovers"
 
 	if err := waitResult(t, job, 3*time.Second); err != nil {
 		t.Fatalf("expected the retry to succeed, got %v", err)
@@ -109,7 +109,7 @@ func TestQueue_RetrySucceedsOnceTheDBRecovers(t *testing.T) {
 }
 
 func TestQueue_RetriesExhaustedIsReportedToTheJob(t *testing.T) {
-	db := newDB(t, false) // never migrated: every attempt fails
+	db := newDB(t, false) // no users table: every attempt fails
 	cfg := queueConfig()
 	cfg.RetryMaxAttempts = 2
 	q := queue.NewQueue(cfg, 1, db)
@@ -167,7 +167,7 @@ func TestShutdown_PendingRetryGetsALastAttempt(t *testing.T) {
 	_ = q.Enqueue(job)
 
 	time.Sleep(100 * time.Millisecond) // first attempt fails → parked in the retry heap
-	migrateUsers(t, db)
+	createUsersTable(t, db)
 
 	shutdownQueue(t, q) // scheduler must release it for one last attempt
 

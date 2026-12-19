@@ -36,7 +36,6 @@ func run() error {
 	defer stop()
 
 	// One pool, one queue (with its breaker, workers and retry scheduler) per shard.
-	var dbh database.DBHandler
 	shards := make([]*shard.ShardConnections, 0, len(cfg.Database.ShardDSNs))
 	queues := make(map[int]*queue.Queue, len(cfg.Database.ShardDSNs))
 	writers := make([]*gorm.DB, 0, len(cfg.Database.ShardDSNs))
@@ -48,11 +47,6 @@ func run() error {
 			return err
 		}
 		writers = append(writers, writer)
-
-		// v1 convenience; production runs migrations as a separate deploy step.
-		if err := dbh.MigrateUser(writer); err != nil {
-			return err
-		}
 
 		shards = append(shards, &shard.ShardConnections{ID: id, Writer: writer})
 		queues[id] = queue.NewQueue(cfg.Queue, cfg.Database.PoolSize, writer) // one worker per connection

@@ -44,8 +44,10 @@ type Queue struct {
 	retryMaxAttempts uint32
 
 	// Shutdown.
-	admitMu       sync.RWMutex // Enqueue holds R; BeginShutdown holds W → no job slips in after draining starts
-	draining      atomic.Bool  // set once; workers and processBatch read it
+	admitMu  sync.RWMutex // Enqueue holds R; BeginShutdown holds W → no job slips in after draining starts
+	draining atomic.Bool  // set once; workers and processBatch read it
+
+	// ctrl + c handle krne ke liye
 	stop          context.CancelFunc
 	schedulerDone chan struct{} // closed when the scheduler has handed every pending retry to the workers
 }

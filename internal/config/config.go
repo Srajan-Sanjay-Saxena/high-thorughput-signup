@@ -18,6 +18,7 @@ type Config struct {
 }
 
 // QueueConfig: one set of values, used by every shard's queue.
+
 type QueueConfig struct {
 	Capacity  int           `env:"CAPACITY"   envDefault:"10000"`
 	BatchSize int           `env:"BATCH_SIZE" envDefault:"500"`
